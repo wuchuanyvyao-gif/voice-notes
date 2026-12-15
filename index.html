@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>语音纪要</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="语音纪要">
+<meta name="theme-color" content="#0b0f14">
+<style>
+:root{--bg:#0b0f14;--card:#151b23;--line:#26313f;--fg:#e9eef5;--dim:#8fa2b8;--acc:#4c8dff;--red:#ff5a5f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;padding:calc(12px + env(safe-area-inset-top)) 14px calc(28px + env(safe-area-inset-bottom));background:var(--bg);color:var(--fg);font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
+h1{font-size:19px;margin:0}
+h2{font-size:15px;color:var(--dim);margin:0 0 8px;font-weight:600}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+button{font:inherit;color:var(--fg);background:#233044;border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button.rec{width:100%;padding:18px;font-size:18px;border-radius:14px;background:#2a1620;border-color:#5a2733;color:#ff8b93;font-weight:700}
+button.rec.on{background:var(--red);border-color:var(--red);color:#fff}
+button.ghost{background:transparent}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0f151d;color:var(--fg);font:inherit}
+.hint{color:var(--dim);font-size:13px;margin:8px 0 0}
+.bar{height:6px;background:#0f151d;border-radius:99px;overflow:hidden}
+.bar>i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+.status{color:var(--dim);font-size:14px;margin-top:8px;min-height:20px}
+.timer{font-variant-numeric:tabular-nums;font-size:34px;text-align:center;margin:10px 0 4px;letter-spacing:1px}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs button{padding:7px 12px;font-size:14px}
+.tabs button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.out{font-size:15px}
+.out h3{font-size:15px;margin:14px 0 6px;color:#bcd3f5}
+.out ul{margin:6px 0;padding-left:20px}
+pre{white-space:pre-wrap;word-break:break-word;font:14px/1.7 ui-monospace,Menlo,monospace;color:#cfd9e6;margin:0}
+.hidden{display:none}
+.hist{border-top:1px solid var(--line);padding:10px 0;font-size:14px}
+.hist:first-child{border-top:0}
+.hist p{color:var(--dim);margin:4px 0 6px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header><h1>语音纪要</h1><button id="btnSet" class="ghost">设置</button></header>
+<section class="card hidden" id="setup">
+<h2>DeepSeek API Key</h2>
+<input id="keyIn" type="password" placeholder="sk-..." autocomplete="off">
+<div class="row" style="margin-top:10px"><button id="btnSaveKey" class="primary">保存</button><button id="btnClearKey" class="ghost">清除</button></div>
+<p class="hint">Key 只存在这台手机的浏览器里，不上传任何服务器。转写和总结都直连 api.deepseek.com。</p>
+</section>
+<section class="card">
+<button id="btnRec" class="rec">● 开始录音</button>
+<div class="timer" id="timer">00:00</div>
+<div class="row"><button id="btnFile">选择音频文件</button><input id="fileIn" type="file" accept="audio/*" class="hidden"></div>
+<p class="hint">录音时保持本页在前台、屏幕常亮。长会议会自动按 110 秒切段并行转写，再拼成完整文稿。</p>
+</section>
+<section class="card hidden" id="progCard">
+<div class="bar"><i id="bar"></i></div>
+<div class="status" id="status"></div>
+</section>
+<section class="card hidden" id="resCard">
+<div class="tabs"><button id="tabSum" class="on">智能纪要</button><button id="tabRaw">完整文稿</button></div>
+<div class="out" id="outSum"></div>
+<pre class="hidden" id="outRaw"></pre>
+<div class="row" style="margin-top:12px"><button id="btnCopy">复制</button><button id="btnDl">导出 Markdown</button></div>
+</section>
+<section class="card"><h2>历史</h2><div id="hist"><p class="hint">还没有记录</p></div></section>
+<script>
+var ASR_URL = "https://api.deepseek.com/v1/tools/asr";
+var CHAT_URL = "https://api.deepseek.com/chat/completions";
+var RATE = 16000, CHUNK_SEC = 110, CONC = 3, BIG = 20000;
+var K_KEY = "vn.key", K_HIST = "vn.hist";
+var SYS = "你是严谨的中文会议纪要助手。只根据用户提供的转写文稿整理，绝不编造内容。输出 Markdown，只包含以下四个章节：## 一句话结论（一句话讲清这次录音最重要的结论）；## 核心要点（3 到 7 条，每条一行，保留人名、数字、决定）；## 待办事项（每条格式为：- 事项 ｜ 负责人：X ｜ 时间：Y，信息缺失就写待定）；## 存疑待确认（听不清或可能写错的人名、术语、数字）。不要复述全文，不要添加其它章节。";
+function $(id){ return document.getElementById(id); }
+function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+function fmt(sec){ var m = Math.floor(sec / 60), s = Math.floor(sec % 60); return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s; }
+function setStatus(text, pct){ $("progCard").classList.remove("hidden"); $("status").textContent = text; if (typeof pct === "number") $("bar").style.width = Math.max(0, Math.min(100, pct)) + "%"; }
+function getKey(){ try { return localStorage.getItem(K_KEY) || ""; } catch(e){ return ""; } }
+/*==CORE==*/
+function concatF32(a, b){ var out = new Float32Array(a.length + b.length); out.set(a, 0); out.set(b, a.length); return out; }
+function resampleLinear(input, from, to){
+  if (from === to) return input;
+  var ratio = from / to, len = Math.max(1, Math.floor(input.length / ratio)), out = new Float32Array(len);
+  for (var i = 0; i < len; i++){
+    var pos = i * ratio, i0 = Math.floor(pos), i1 = Math.min(i0 + 1, input.length - 1), t = pos - i0;
+    out[i] = input[i0] * (1 - t) + input[i1] * t;
+  }
+  return out;
+}
+function downmix(buffer){
+  var ch = buffer.numberOfChannels, n = buffer.length;
+  if (ch === 1) return new Float32Array(buffer.getChannelData(0));
+  var out = new Float32Array(n), c, i, v;
+  for (c = 0; c < ch; c++){ var d = buffer.getChannelData(c); for (i = 0; i < n; i++) out[i] += d[i] / ch; }
+  return out;
+}
+function encodeWav(samples, rate){
+  var n = samples.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf), i;
+  function ws(off, s){ for (var k = 0; k < s.length; k++) v.setUint8(off + k, s.charCodeAt(k)); }
+  ws(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); ws(8, "WAVE"); ws(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  ws(36, "data"); v.setUint32(40, n * 2, true);
+  var off = 44;
+  for (i = 0; i < n; i++){ var s = Math.max(-1, Math.min(1, samples[i])); v.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true); off += 2; }
+  return new Blob([buf], { type: "audio/wav" });
+}
+function sliceToChunks(samples, rate){
+  var per = rate * CHUNK_SEC, out = [], i;
+  for (i = 0; i < samples.length; i += per) out.push(encodeWav(samples.subarray(i, Math.min(i + per, samples.length)), rate));
+  return out;
+}
+/*==/CORE==*/
+var isRec = false, proc = null, actx = null, mic = null, wake = null, timerId = null, t0 = 0, acc = new Float32Array(0), parts = [], totalSamples = 0, lastMd = "", lastRaw = "";
+async function lockScreen(){ try { if (navigator.wakeLock && navigator.wakeLock.request) { wake = await navigator.wakeLock.request("screen"); } } catch(e){} }
+function unlockScreen(){ try { if (wake) { wake.release(); wake = null; } } catch(e){} }
+document.addEventListener("visibilitychange", function(){ if (!document.hidden && isRec) lockScreen(); });
+async function startRec(){
+  if (!getKey()){ $("setup").classList.remove("hidden"); setStatus("请先填写 DeepSeek API Key", 0); return; }
+  try {
+    mic = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  } catch(e){ setStatus("拿不到麦克风权限：" + (e && e.message ? e.message : e), 0); return; }
+  var AC = window.AudioContext || window.webkitAudioContext;
+  try { actx = new AC({ sampleRate: RATE }); } catch(e){ actx = new AC(); }
+  if (actx.state === "suspended") { try { await actx.resume(); } catch(e){} }
+  var src = actx.createMediaStreamSource(mic);
+  proc = actx.createScriptProcessor ? actx.createScriptProcessor(4096, 1, 1) : actx.createJavaScriptNode(4096, 1, 1);
+  acc = new Float32Array(0); parts = []; totalSamples = 0;
+  proc.onaudioprocess = function(e){
+    var d = e.inputBuffer.getChannelData(0);
+    var dd = actx.sampleRate === RATE ? new Float32Array(d) : resampleLinear(d, actx.sampleRate, RATE);
+    totalSamples += dd.length;
+    acc = concatF32(acc, dd);
+    while (acc.length >= RATE * CHUNK_SEC){ parts.push(encodeWav(acc.subarray(0, RATE * CHUNK_SEC), RATE)); acc = acc.slice(RATE * CHUNK_SEC); }
+  };
+  src.connect(proc); proc.connect(actx.destination);
+  isRec = true; t0 = Date.now();
+  $("btnRec").textContent = "■ 停止并生成纪要"; $("btnRec").classList.add("on");
+  setStatus("录音中… 已缓存 " + parts.length + " 段", 0);
+  timerId = setInterval(function(){ $("timer").textContent = fmt((Date.now() - t0) / 1000); }, 500);
+  await lockScreen();
+}
+async function stopRec(){
+  isRec = false; clearInterval(timerId); unlockScreen();
+  $("btnRec").textContent = "● 开始录音"; $("btnRec").classList.remove("on");
+  try { if (proc) { proc.disconnect(); proc.onaudioprocess = null; } } catch(e){}
+  try { if (actx) await actx.close(); } catch(e){}
+  try { if (mic) mic.getTracks().forEach(function(t){ t.stop(); }); } catch(e){}
+  proc = null; actx = null; mic = null;
+  if (acc.length > RATE / 2) parts.push(encodeWav(acc, RATE));
+  acc = new Float32Array(0);
+  if (!parts.length){ setStatus("没有录到声音，再试一次", 0); return; }
+  await run(parts, totalSamples / RATE);
+}
+async function onFile(file){
+  try {
+    setStatus("读取音频…", 3);
+    var buf = await file.arrayBuffer();
+    var AC = window.AudioContext || window.webkitAudioContext;
+    var ctx = new AC();
+    var audio = await ctx.decodeAudioData(buf);
+    try { ctx.close(); } catch(e){}
+    var mono = downmix(audio);
+    var s = audio.sampleRate === RATE ? mono : resampleLinear(mono, audio.sampleRate, RATE);
+    parts = sliceToChunks(s, RATE);
+    await run(parts, audio.duration);
+  } catch(e){ setStatus("音频解码失败：" + (e && e.message ? e.message : e), 0); }
+}
+async function asrOne(blob, idx){
+  var attempt, r, j;
+  for (attempt = 0; attempt < 4; attempt++){
+    var fd = new FormData();
+    fd.append("file", blob, "part" + idx + ".wav");
+    try {
+      r = await fetch(ASR_URL, { method: "POST", headers: { Authorization: "Bearer " + getKey() }, body: fd });
+    } catch(e){ if (attempt < 3) { await sleep(1200 * (attempt + 1)); continue; } throw new Error("网络不通，检查手机网络"); }
+    if (r.ok){ j = await r.json(); return (j.text || "").trim(); }
+    if (r.status === 401 || r.status === 403) throw new Error("API Key 无效或余额不足（" + r.status + "）");
+    if (r.status === 413) throw new Error("单段音频超过 8MB（413）");
+    if (r.status === 400) throw new Error("音频格式不被接受（400），请用 WAV 或 Ogg");
+    if ((r.status === 429 || r.status === 503 || r.status === 504) && attempt < 3){ await sleep(1500 * (attempt + 1)); continue; }
+    var detail = ""; try { detail = (await r.text()).slice(0, 160); } catch(e){}
+    throw new Error("识别失败 " + r.status + " " + detail);
+  }
+  throw new Error("识别失败");
+}
+async function chat(messages){
+  var r = await fetch(CHAT_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + getKey() },
+    body: JSON.stringify({ model: "deepseek-chat", messages: messages, temperature: 0.2, stream: false })
+  });
+  if (!r.ok){ var d = ""; try { d = (await r.text()).slice(0, 160); } catch(e){} throw new Error("总结失败 " + r.status + " " + d); }
+  var j = await r.json();
+  return j.choices && j.choices[0] && j.choices[0].message ? j.choices[0].message.content : "";
+}
+async function summarize(text){
+  var segs = [], i;
+  if (text.length <= BIG) segs = [text];
+  else for (i = 0; i < text.length; i += BIG) segs.push(text.slice(i, i + BIG));
+  if (segs.length === 1) return await chat([{ role: "system", content: SYS }, { role: "user", content: segs[0] }]);
+  var briefs = [];
+  for (i = 0; i < segs.length; i++){
+    setStatus("分段提炼 " + (i + 1) + "/" + segs.length + "…", 72 + 18 * i / segs.length);
+    briefs.push(await chat([
+      { role: "system", content: "把这段会议转写提炼成要点，保留人名、数字、决定和待办，不要评论。" },
+      { role: "user", content: segs[i] }
+    ]));
+  }
+  setStatus("汇总纪要…", 94);
+  return await chat([{ role: "system", content: SYS }, { role: "user", content: "以下是同一次录音各段落的要点，请合并成一份完整纪要：\n\n" + briefs.join("\n\n---\n\n") }]);
+}
+async function run(blocks, dur){
+  try {
+    lastRaw = ""; lastMd = "";
+    setStatus("转写中 0/" + blocks.length + " 段（音频 " + fmt(dur) + "）", 5);
+    var texts = new Array(blocks.length), next = 0, done = 0;
+    async function worker(){
+      while (next < blocks.length){
+        var i = next++;
+        texts[i] = await asrOne(blocks[i], i + 1);
+        done++;
+        setStatus("转写中 " + done + "/" + blocks.length + " 段", 5 + 60 * done / blocks.length);
+      }
+    }
+    var ws = [], k;
+    for (k = 0; k < Math.min(CONC, blocks.length); k++) ws.push(worker());
+    await Promise.all(ws);
+    lastRaw = texts.map(function(t, i){ return "[" + fmt(i * CHUNK_SEC) + "] " + t; }).join("\n");
+    $("outRaw").textContent = lastRaw;
+    setStatus("生成纪要…", 70);
+    lastMd = await summarize(lastRaw);
+    $("outSum").innerHTML = md2html(lastMd);
+    $("resCard").classList.remove("hidden");
+    showTab("sum");
+    setStatus("完成：音频 " + fmt(dur) + "，共 " + blocks.length + " 段", 100);
+    saveHist(lastMd, lastRaw, dur);
+  } catch(e){ setStatus((e && e.message ? e.message : String(e)), 0); }
+}
+function esc(t){ return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function md2html(src){
+  var out = [], list = false, lines = String(src).split("\n"), i, L, t;
+  function close(){ if (list){ out.push("</ul>"); list = false; } }
+  for (i = 0; i < lines.length; i++){
+    L = lines[i].replace(/\s+$/, ""); t = esc(L);
+    t = t.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+    if (!L.trim()){ close(); continue; }
+    if (/^#{1,6}\s*/.test(L)){ close(); out.push("<h3>" + t.replace(/^#+\s*/, "") + "</h3>"); continue; }
+    if (/^\s*[-*]\s+/.test(L)){ if (!list){ out.push("<ul>"); list = true; } out.push("<li>" + t.replace(/^\s*[-*]\s+/, "") + "</li>"); continue; }
+    close(); out.push("<p>" + t + "</p>");
+  }
+  close();
+  return out.join("");
+}
+function showTab(which){
+  var sum = which === "sum";
+  $("tabSum").classList.toggle("on", sum); $("tabRaw").classList.toggle("on", !sum);
+  $("outSum").classList.toggle("hidden", !sum); $("outRaw").classList.toggle("hidden", sum);
+}
+function loadHist(){ try { return JSON.parse(localStorage.getItem(K_HIST) || "[]"); } catch(e){ return []; } }
+function saveHist(md, raw, dur){
+  try {
+    var h = loadHist();
+    h.unshift({ t: Date.now(), md: md, raw: raw, dur: dur });
+    localStorage.setItem(K_HIST, JSON.stringify(h.slice(0, 8)));
+    renderHist();
+  } catch(e){}
+}
+function renderHist(){
+  var h = loadHist(), box = $("hist"), i;
+  if (!h.length){ box.innerHTML = "<p class=\"hint\">还没有记录</p>"; return; }
+  box.innerHTML = "";
+  for (i = 0; i < h.length; i++){
+    (function(item){
+      var d = new Date(item.t);
+      var div = document.createElement("div"); div.className = "hist";
+      var b = document.createElement("b");
+      b.textContent = d.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) + "  ·  " + fmt(item.dur || 0);
+      var p = document.createElement("p"); p.textContent = (item.md || "").replace(/[#*]/g, "").slice(0, 120);
+      var row = document.createElement("div"); row.className = "row";
+      var open = document.createElement("button"); open.textContent = "打开";
+      open.onclick = function(){ lastMd = item.md; lastRaw = item.raw; $("outSum").innerHTML = md2html(item.md); $("outRaw").textContent = item.raw; $("resCard").classList.remove("hidden"); showTab("sum"); window.scrollTo(0, 0); };
+      var del = document.createElement("button"); del.className = "ghost"; del.textContent = "删除";
+      del.onclick = function(){ var all = loadHist(); all.splice(i, 1); localStorage.setItem(K_HIST, JSON.stringify(all)); renderHist(); };
+      row.appendChild(open); row.appendChild(del);
+      div.appendChild(b); div.appendChild(p); div.appendChild(row);
+      box.appendChild(div);
+    })(h[i]);
+  }
+}
+function currentText(){ return $("tabSum").classList.contains("on") ? lastMd : lastRaw; }
+$("btnSet").onclick = function(){ $("setup").classList.toggle("hidden"); };
+$("btnSaveKey").onclick = function(){
+  var v = $("keyIn").value.trim();
+  if (!v){ setStatus("请输入 Key", 0); return; }
+  try { localStorage.setItem(K_KEY, v); } catch(e){}
+  $("keyIn").value = ""; $("setup").classList.add("hidden");
+  setStatus("Key 已保存在本机", 100);
+};
+$("btnClearKey").onclick = function(){ try { localStorage.removeItem(K_KEY); } catch(e){} $("keyIn").value = ""; setStatus("Key 已清除", 0); };
+$("btnRec").onclick = function(){ if (isRec) stopRec(); else startRec(); };
+$("btnFile").onclick = function(){ $("fileIn").click(); };
+$("fileIn").onchange = function(e){ var f = e.target.files && e.target.files[0]; if (f) onFile(f); e.target.value = ""; };
+$("tabSum").onclick = function(){ showTab("sum"); };
+$("tabRaw").onclick = function(){ showTab("raw"); };
+$("btnCopy").onclick = async function(){
+  var txt = currentText();
+  try { await navigator.clipboard.writeText(txt); setStatus("已复制", 100); }
+  catch(e){ var ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); setStatus("已复制", 100); } catch(err){ setStatus("复制失败，请长按选择文本", 0); } document.body.removeChild(ta); }
+};
+$("btnDl").onclick = function(){
+  var blob = new Blob([currentText()], { type: "text/markdown;charset=utf-8" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "纪要-" + new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-") + ".md";
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+};
+renderHist();
+if (!getKey()) $("setup").classList.remove("hidden");
+</script>
+</body>
+</html>
