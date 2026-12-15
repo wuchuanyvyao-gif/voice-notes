@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>语音纪要</title>
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="语音纪要">
@@ -13,7 +14,8 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;padding:calc(12px + env(safe-area-inset-top)) 14px calc(28px + env(safe-area-inset-bottom));background:var(--bg);color:var(--fg);font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
 h1{font-size:19px;margin:0}
-h2{font-size:15px;color:var(--dim);margin:0 0 8px;font-weight:600}
+h2{font-size:14px;color:var(--dim);margin:16px 0 8px;font-weight:600}
+h2:first-child{margin-top:0}
 header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
 button{font:inherit;color:var(--fg);background:#233044;border:1px solid var(--line);border-radius:10px;padding:10px 14px}
@@ -22,7 +24,7 @@ button.rec{width:100%;padding:18px;font-size:18px;border-radius:14px;background:
 button.rec.on{background:var(--red);border-color:var(--red);color:#fff}
 button.ghost{background:transparent}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0f151d;color:var(--fg);font:inherit}
+input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0f151d;color:var(--fg);font:inherit;margin-bottom:8px}
 .hint{color:var(--dim);font-size:13px;margin:8px 0 0}
 .bar{height:6px;background:#0f151d;border-radius:99px;overflow:hidden}
 .bar>i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
@@ -44,16 +46,37 @@ pre{white-space:pre-wrap;word-break:break-word;font:14px/1.7 ui-monospace,Menlo,
 <body>
 <header><h1>语音纪要</h1><button id="btnSet" class="ghost">设置</button></header>
 <section class="card hidden" id="setup">
-<h2>DeepSeek API Key</h2>
-<input id="keyIn" type="password" placeholder="sk-..." autocomplete="off">
-<div class="row" style="margin-top:10px"><button id="btnSaveKey" class="primary">保存</button><button id="btnClearKey" class="ghost">清除</button></div>
-<p class="hint">Key 只存在这台手机的浏览器里，不上传任何服务器。转写和总结都直连 api.deepseek.com。</p>
+<h2>转写服务（语音转文字）</h2>
+<select id="asrPreset">
+<option value="deepseek">DeepSeek 官方 · 0.058 美元/小时 · 自动 110 秒切片</option>
+<option value="siliconflow">硅基流动 SenseVoice · 免费</option>
+<option value="custom">自定义 · OpenAI 兼容接口</option>
+</select>
+<input id="asrKey" type="password" placeholder="转写服务的 API Key" autocomplete="off">
+<div class="hidden" id="asrCustom">
+<input id="asrUrl" placeholder="转写接口地址，如 https://.../v1/audio/transcriptions">
+<input id="asrModel" placeholder="转写模型名，如 FunAudioLLM/SenseVoiceSmall">
+</div>
+<h2>总结服务（大模型）</h2>
+<input id="llmUrl" placeholder="接口地址，如 https://llm.foldin.ai/v1">
+<input id="llmModel" list="models" placeholder="模型名，如 deepseek-v4-flash">
+<datalist id="models">
+<option value="deepseek-v4-flash"></option>
+<option value="gemini-3.8-flash"></option>
+<option value="gemini-3.5-flash-lite"></option>
+<option value="claude-sonnet-5"></option>
+<option value="gpt-5.4-mini"></option>
+<option value="grok-4.7"></option>
+</datalist>
+<input id="llmKey" type="password" placeholder="大模型的 API Key" autocomplete="off">
+<div class="row" style="margin-top:4px"><button id="btnSaveKey" class="primary">保存</button><button id="btnClearKey" class="ghost">清空</button></div>
+<p class="hint">所有 Key 只存在这台手机的浏览器里，不会写进网页、也不经过任何第三方服务器：转写直连转写服务，总结直连你填的大模型网关。</p>
 </section>
 <section class="card">
 <button id="btnRec" class="rec">● 开始录音</button>
 <div class="timer" id="timer">00:00</div>
 <div class="row"><button id="btnFile">选择音频文件</button><input id="fileIn" type="file" accept="audio/*" class="hidden"></div>
-<p class="hint">录音时保持本页在前台、屏幕常亮。长会议会自动按 110 秒切段并行转写，再拼成完整文稿。</p>
+<p class="hint">录音时保持本页在前台、屏幕常亮。长会议建议用系统「语音备忘录」录好再从这里导入，不受前后台限制。</p>
 </section>
 <section class="card hidden" id="progCard">
 <div class="bar"><i id="bar"></i></div>
@@ -67,16 +90,30 @@ pre{white-space:pre-wrap;word-break:break-word;font:14px/1.7 ui-monospace,Menlo,
 </section>
 <section class="card"><h2>历史</h2><div id="hist"><p class="hint">还没有记录</p></div></section>
 <script>
-var ASR_URL = "https://api.deepseek.com/v1/tools/asr";
-var CHAT_URL = "https://api.deepseek.com/chat/completions";
 var RATE = 16000, CHUNK_SEC = 110, CONC = 3, BIG = 20000;
-var K_KEY = "vn.key", K_HIST = "vn.hist";
+var K_CFG = "vn.cfg", K_HIST = "vn.hist";
+var PRESETS = {
+  deepseek: { url: "https://api.deepseek.com/v1/tools/asr", model: "", label: "DeepSeek 官方" },
+  siliconflow: { url: "https://api.siliconflow.cn/v1/audio/transcriptions", model: "FunAudioLLM/SenseVoiceSmall", label: "硅基流动 SenseVoice" },
+  custom: { url: "", model: "", label: "自定义" }
+};
+var DEF = {
+  preset: "deepseek",
+  asrUrl: PRESETS.deepseek.url,
+  asrModel: "",
+  asrKey: "",
+  llmUrl: "https://llm.foldin.ai/v1",
+  llmModel: "deepseek-v4-flash",
+  llmKey: ""
+};
 var SYS = "你是严谨的中文会议纪要助手。只根据用户提供的转写文稿整理，绝不编造内容。输出 Markdown，只包含以下四个章节：## 一句话结论（一句话讲清这次录音最重要的结论）；## 核心要点（3 到 7 条，每条一行，保留人名、数字、决定）；## 待办事项（每条格式为：- 事项 ｜ 负责人：X ｜ 时间：Y，信息缺失就写待定）；## 存疑待确认（听不清或可能写错的人名、术语、数字）。不要复述全文，不要添加其它章节。";
 function $(id){ return document.getElementById(id); }
 function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
 function fmt(sec){ var m = Math.floor(sec / 60), s = Math.floor(sec % 60); return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s; }
+function cfg(){ var c = {}; var i; for (i in DEF) c[i] = DEF[i]; try { var raw = localStorage.getItem(K_CFG); if (raw) { var got = JSON.parse(raw); for (i in got) c[i] = got[i]; } } catch(e){} return c; }
+function saveCfg(c){ try { localStorage.setItem(K_CFG, JSON.stringify(c)); } catch(e){} }
+function ready(){ var c = cfg(); return !!(c.asrUrl && c.asrKey && c.llmUrl && c.llmKey && c.llmModel); }
 function setStatus(text, pct){ $("progCard").classList.remove("hidden"); $("status").textContent = text; if (typeof pct === "number") $("bar").style.width = Math.max(0, Math.min(100, pct)) + "%"; }
-function getKey(){ try { return localStorage.getItem(K_KEY) || ""; } catch(e){ return ""; } }
 /*==CORE==*/
 function concatF32(a, b){ var out = new Float32Array(a.length + b.length); out.set(a, 0); out.set(b, a.length); return out; }
 function resampleLinear(input, from, to){
@@ -91,7 +128,7 @@ function resampleLinear(input, from, to){
 function downmix(buffer){
   var ch = buffer.numberOfChannels, n = buffer.length;
   if (ch === 1) return new Float32Array(buffer.getChannelData(0));
-  var out = new Float32Array(n), c, i, v;
+  var out = new Float32Array(n), c, i;
   for (c = 0; c < ch; c++){ var d = buffer.getChannelData(c); for (i = 0; i < n; i++) out[i] += d[i] / ch; }
   return out;
 }
@@ -116,8 +153,24 @@ var isRec = false, proc = null, actx = null, mic = null, wake = null, timerId = 
 async function lockScreen(){ try { if (navigator.wakeLock && navigator.wakeLock.request) { wake = await navigator.wakeLock.request("screen"); } } catch(e){} }
 function unlockScreen(){ try { if (wake) { wake.release(); wake = null; } } catch(e){} }
 document.addEventListener("visibilitychange", function(){ if (!document.hidden && isRec) lockScreen(); });
+function fillForm(){
+  var c = cfg();
+  $("asrPreset").value = c.preset || "deepseek";
+  $("asrKey").value = c.asrKey || "";
+  $("asrUrl").value = c.asrUrl || "";
+  $("asrModel").value = c.asrModel || "";
+  $("llmUrl").value = c.llmUrl || "";
+  $("llmModel").value = c.llmModel || "";
+  $("llmKey").value = c.llmKey || "";
+  $("asrCustom").classList.toggle("hidden", (c.preset || "deepseek") !== "custom");
+}
+$("asrPreset").onchange = function(){
+  var p = $("asrPreset").value;
+  $("asrCustom").classList.toggle("hidden", p !== "custom");
+  if (PRESETS[p] && p !== "custom"){ $("asrUrl").value = PRESETS[p].url; $("asrModel").value = PRESETS[p].model; }
+};
 async function startRec(){
-  if (!getKey()){ $("setup").classList.remove("hidden"); setStatus("请先填写 DeepSeek API Key", 0); return; }
+  if (!ready()){ fillForm(); $("setup").classList.remove("hidden"); setStatus("请先完成设置里的两项配置", 0); return; }
   try {
     mic = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   } catch(e){ setStatus("拿不到麦克风权限：" + (e && e.message ? e.message : e), 0); return; }
@@ -151,7 +204,7 @@ async function stopRec(){
   if (acc.length > RATE / 2) parts.push(encodeWav(acc, RATE));
   acc = new Float32Array(0);
   if (!parts.length){ setStatus("没有录到声音，再试一次", 0); return; }
-  await run(parts, totalSamples / RATE);
+  await run(parts.slice(), totalSamples / RATE);
 }
 async function onFile(file){
   try {
@@ -163,37 +216,49 @@ async function onFile(file){
     try { ctx.close(); } catch(e){}
     var mono = downmix(audio);
     var s = audio.sampleRate === RATE ? mono : resampleLinear(mono, audio.sampleRate, RATE);
-    parts = sliceToChunks(s, RATE);
-    await run(parts, audio.duration);
+    await run(sliceToChunks(s, RATE), audio.duration);
   } catch(e){ setStatus("音频解码失败：" + (e && e.message ? e.message : e), 0); }
 }
 async function asrOne(blob, idx){
-  var attempt, r, j;
+  var c = cfg(), attempt, r, j;
   for (attempt = 0; attempt < 4; attempt++){
     var fd = new FormData();
+    if (c.asrModel) fd.append("model", c.asrModel);
     fd.append("file", blob, "part" + idx + ".wav");
     try {
-      r = await fetch(ASR_URL, { method: "POST", headers: { Authorization: "Bearer " + getKey() }, body: fd });
-    } catch(e){ if (attempt < 3) { await sleep(1200 * (attempt + 1)); continue; } throw new Error("网络不通，检查手机网络"); }
-    if (r.ok){ j = await r.json(); return (j.text || "").trim(); }
-    if (r.status === 401 || r.status === 403) throw new Error("API Key 无效或余额不足（" + r.status + "）");
-    if (r.status === 413) throw new Error("单段音频超过 8MB（413）");
-    if (r.status === 400) throw new Error("音频格式不被接受（400），请用 WAV 或 Ogg");
+      r = await fetch(c.asrUrl, { method: "POST", headers: { Authorization: "Bearer " + c.asrKey }, body: fd });
+    } catch(e){ if (attempt < 3) { await sleep(1200 * (attempt + 1)); continue; } throw new Error("转写请求发不出去，检查手机网络"); }
+    if (r.ok){
+      j = await r.json();
+      if (typeof j.text === "string") return j.text.trim();
+      if (typeof j.result === "string") return j.result.trim();
+      if (j.result && typeof j.result.text === "string") return j.result.text.trim();
+      return "";
+    }
+    if (r.status === 401 || r.status === 403) throw new Error("转写服务的 Key 无效或余额不足（" + r.status + "）");
+    if (r.status === 413) throw new Error("单段音频超过服务上限（413）");
+    if (r.status === 404) throw new Error("转写接口地址不对（404），检查设置里的地址");
     if ((r.status === 429 || r.status === 503 || r.status === 504) && attempt < 3){ await sleep(1500 * (attempt + 1)); continue; }
     var detail = ""; try { detail = (await r.text()).slice(0, 160); } catch(e){}
-    throw new Error("识别失败 " + r.status + " " + detail);
+    throw new Error("转写失败 " + r.status + " " + detail);
   }
-  throw new Error("识别失败");
+  throw new Error("转写失败");
 }
 async function chat(messages){
-  var r = await fetch(CHAT_URL, {
+  var c = cfg();
+  var url = (c.llmUrl || "").replace(/\/+$/, "");
+  if (url.indexOf("/chat/completions") < 0) url += "/chat/completions";
+  var r = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + getKey() },
-    body: JSON.stringify({ model: "deepseek-chat", messages: messages, temperature: 0.2, stream: false })
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + c.llmKey },
+    body: JSON.stringify({ model: c.llmModel, messages: messages, stream: false })
   });
-  if (!r.ok){ var d = ""; try { d = (await r.text()).slice(0, 160); } catch(e){} throw new Error("总结失败 " + r.status + " " + d); }
+  if (!r.ok){ var d = ""; try { d = (await r.text()).slice(0, 200); } catch(e){} throw new Error("总结失败 " + r.status + " " + d); }
   var j = await r.json();
-  return j.choices && j.choices[0] && j.choices[0].message ? j.choices[0].message.content : "";
+  var m = j.choices && j.choices[0] ? j.choices[0].message : null;
+  var text = m && typeof m.content === "string" ? m.content : "";
+  if (!text) throw new Error("总结返回为空，检查设置里的模型名或额度");
+  return text;
 }
 async function summarize(text){
   var segs = [], i;
@@ -259,14 +324,7 @@ function showTab(which){
   $("outSum").classList.toggle("hidden", !sum); $("outRaw").classList.toggle("hidden", sum);
 }
 function loadHist(){ try { return JSON.parse(localStorage.getItem(K_HIST) || "[]"); } catch(e){ return []; } }
-function saveHist(md, raw, dur){
-  try {
-    var h = loadHist();
-    h.unshift({ t: Date.now(), md: md, raw: raw, dur: dur });
-    localStorage.setItem(K_HIST, JSON.stringify(h.slice(0, 8)));
-    renderHist();
-  } catch(e){}
-}
+function saveHist(md, raw, dur){ try { var h = loadHist(); h.unshift({ t: Date.now(), md: md, raw: raw, dur: dur }); localStorage.setItem(K_HIST, JSON.stringify(h.slice(0, 8))); renderHist(); } catch(e){} }
 function renderHist(){
   var h = loadHist(), box = $("hist"), i;
   if (!h.length){ box.innerHTML = "<p class=\"hint\">还没有记录</p>"; return; }
@@ -290,15 +348,21 @@ function renderHist(){
   }
 }
 function currentText(){ return $("tabSum").classList.contains("on") ? lastMd : lastRaw; }
-$("btnSet").onclick = function(){ $("setup").classList.toggle("hidden"); };
+$("btnSet").onclick = function(){ fillForm(); $("setup").classList.toggle("hidden"); };
 $("btnSaveKey").onclick = function(){
-  var v = $("keyIn").value.trim();
-  if (!v){ setStatus("请输入 Key", 0); return; }
-  try { localStorage.setItem(K_KEY, v); } catch(e){}
-  $("keyIn").value = ""; $("setup").classList.add("hidden");
-  setStatus("Key 已保存在本机", 100);
+  var c = cfg();
+  c.preset = $("asrPreset").value;
+  c.asrKey = $("asrKey").value.trim();
+  c.llmUrl = $("llmUrl").value.trim();
+  c.llmModel = $("llmModel").value.trim();
+  c.llmKey = $("llmKey").value.trim();
+  if (c.preset === "custom"){ c.asrUrl = $("asrUrl").value.trim(); c.asrModel = $("asrModel").value.trim(); }
+  else { c.asrUrl = PRESETS[c.preset].url; c.asrModel = PRESETS[c.preset].model; }
+  saveCfg(c);
+  $("setup").classList.add("hidden");
+  setStatus("设置已保存在本机", 100);
 };
-$("btnClearKey").onclick = function(){ try { localStorage.removeItem(K_KEY); } catch(e){} $("keyIn").value = ""; setStatus("Key 已清除", 0); };
+$("btnClearKey").onclick = function(){ try { localStorage.removeItem(K_CFG); } catch(e){} fillForm(); setStatus("设置已清空", 0); };
 $("btnRec").onclick = function(){ if (isRec) stopRec(); else startRec(); };
 $("btnFile").onclick = function(){ $("fileIn").click(); };
 $("fileIn").onchange = function(e){ var f = e.target.files && e.target.files[0]; if (f) onFile(f); e.target.value = ""; };
@@ -317,8 +381,9 @@ $("btnDl").onclick = function(){
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
 };
+fillForm();
 renderHist();
-if (!getKey()) $("setup").classList.remove("hidden");
+if (!ready()) $("setup").classList.remove("hidden");
 </script>
 </body>
 </html>
